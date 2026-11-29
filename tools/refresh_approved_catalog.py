@@ -63,8 +63,13 @@ def entry_date(item):
 def verify(entry, channel_id, cutoff):
     vid = entry["id"]
     detail = get_json("https://www.youtube.com/watch?v=" + vid)
-    if detail.get("id") != vid or detail.get("channel_id") != channel_id:
-        raise RuntimeError("video/channel mismatch: " + vid)
+    if detail.get("id") != vid:
+        raise RuntimeError("video ID mismatch: " + vid)
+    actual = detail.get("channel_id")
+    if not CID.fullmatch(actual or ""):
+        raise RuntimeError("missing canonical video channel ID: " + vid)
+    if actual != channel_id:
+        return {"rejected": vid, "reason": "different video owner", "actual_channel": actual}
     date = entry_date(detail)
     if date is None:
         raise RuntimeError("missing upload date: " + vid)
@@ -121,21 +126,24 @@ def scan(name, locator, original, already):
     print(f"{name}: {len(entries)} listed, {len(candidates)} candidates", flush=True)
     result = []
     errors = []
-    # Sequential per channel; avoid a high volume of parallel requests.
+    rejected = []
+    # Sequential within each channel.
     for e in candidates:
         try:
             row = verify(e, channel_id, cutoff)
-            if row:
+            if row and "rejected" in row:
+                rejected.append(row)
+            elif row:
                 result.append(row)
         except Exception as exc:
             errors.append(f"{e['id']}: {exc}")
-            # Do not hammer a blocked source or silently publish incomplete data.
+            # Keep verified rows even if an individual lookup fails.
+            # Stop this channel after repeated errors to avoid hammering a blocked source.
             if len(errors) >= 3:
+                errors.append("channel scan stopped after repeated metadata errors")
                 break
         time.sleep(0.6)
-    if errors:
-        raise RuntimeError("; ".join(errors))
-    return channel_id, result
+    return channel_id, result, rejected, errors
 
 def main():
     parser = argparse.ArgumentParser()
@@ -148,25 +156,37 @@ def main():
         raise RuntimeError("existing duplicate IDs")
     report = {"before": len(all_ids), "cutoff": CUTOFF, "channels": [], "errors": []}
     new = []
-    for name, locator in CHANNELS:
-        try:
-            cid, rows = scan(name, locator, original, all_ids)
-            for row in rows:
-                if row["video_id"] not in all_ids:
-                    new.append(row)
-                    all_ids.add(row["video_id"])
-            report["channels"].append({"name": name, "channel_id": cid, "added": len(rows)})
-        except Exception as exc:
-            report["errors"].append({"name": name, "error": str(exc)})
-            print(f"{name}: FAILED: {exc}", file=sys.stderr, flush=True)
+    # Independent channel scans, with modest concurrency and no bypass of access controls.
+    existing_ids = set(all_ids)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+        futures = {pool.submit(scan, name, locator, original, existing_ids): name
+                   for name, locator in CHANNELS}
+        for future in concurrent.futures.as_completed(futures):
+            name = futures[future]
+            try:
+                cid, rows, rejected, errors = future.result()
+                added = 0
+                for row in rows:
+                    if row["video_id"] not in all_ids:
+                        new.append(row)
+                        all_ids.add(row["video_id"])
+                        added += 1
+                report["channels"].append({"name": name, "channel_id": cid,
+                    "added": added, "rejected_owner_mismatch": rejected,
+                    "metadata_errors": errors})
+                if errors:
+                    report["errors"].append({"name": name, "error": "; ".join(errors)})
+            except Exception as exc:
+                report["errors"].append({"name": name, "error": str(exc)})
+                print(f"{name}: FAILED: {exc}", file=sys.stderr, flush=True)
+    new.sort(key=lambda v: (v["channel_id"], v["video_id"]))
     report["verified_new"] = len(new)
     report["after_if_applied"] = len(all_ids)
-    report["applied"] = bool(args.apply and not report["errors"])
+    report["applied"] = bool(args.apply and new)
+    report["complete"] = not report["errors"]
     print(json.dumps(report, indent=2, ensure_ascii=False), flush=True)
     (BASE / "catalog_refresh_report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False)+"\n")
-    if report["errors"]:
-        return 1
-    if args.apply:
+    if args.apply and new:
         ADDITIONS.write_text(json.dumps(additions+new, indent=2, ensure_ascii=False)+"\n")
     return 0
 
