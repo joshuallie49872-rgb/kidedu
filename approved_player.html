@@ -392,6 +392,19 @@ function renderMix() {
 async function init() {
   const r = await fetch(CATALOG_URL + "?t=" + Date.now(), { cache:"no-store" });
   CATALOG = (await r.json()).filter(v => v.video_id?.length === 11);
+  // Optional catalog additions; keep the original catalog available if this file is unavailable.
+  try {
+    const extra = await fetch("approved_catalog_additions_2026.json?t=" + Date.now(), { cache:"no-store" });
+    if (extra.ok) {
+      const seen = new Set(CATALOG.map(v => v.video_id));
+      for (const v of await extra.json()) {
+        if (v.video_id?.length === 11 && !seen.has(v.video_id)) {
+          CATALOG.push(v);
+          seen.add(v.video_id);
+        }
+      }
+    }
+  } catch {}
   renderMix();
   openDrawer(true);
 
