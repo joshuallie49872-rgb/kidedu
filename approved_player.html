@@ -297,6 +297,7 @@
 </div>
 
 
+<script src="family_report.js?v=2"></script>
 <script src="https://www.youtube.com/iframe_api"></script>
 <script>
 const DISPLAY_LIMIT = 20;
@@ -306,6 +307,7 @@ const CATALOG_URL = "approved_catalog.json";
 let CATALOG = [];
 let PLAYER = null;
 let WATCHDOG = null;
+let reportPlayToken = 0;
 
 function shuffle(a) {
   for (let i = a.length - 1; i > 0; i--) {
@@ -319,6 +321,8 @@ function openDrawer(v) {
 }
 
 function stopAndReturn() {
+  ++reportPlayToken;
+  window.DadTubeFamilyReport?.stop();
   if (WATCHDOG) clearInterval(WATCHDOG);
   WATCHDOG = null;
   PLAYER = null;
@@ -332,6 +336,8 @@ function pauseVideoIfPlaying(){
 }
 
 function playVideo(id) {
+  const reportToken = ++reportPlayToken;
+  window.DadTubeFamilyReport?.select(CATALOG.find(v => v.video_id === id)?.channel_id);
   document.getElementById("overlay").style.display = "none";
   openDrawer(false);
 
@@ -347,7 +353,9 @@ function playVideo(id) {
       controls: 1
     },
     events: {
+      onError: () => { if (reportToken === reportPlayToken) window.DadTubeFamilyReport?.stop(); },
       onStateChange: (e) => {
+        if (reportToken === reportPlayToken) window.DadTubeFamilyReport?.state(e.data === YT.PlayerState.PLAYING);
         if (e.data === YT.PlayerState.ENDED) {
           stopAndReturn();
           return;
