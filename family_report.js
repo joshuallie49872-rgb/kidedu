@@ -46,7 +46,7 @@
   function add(channel,ms) {
     if (!enabled() || !Number.isFinite(ms) || ms<=0) return;
     try {
-      const data=read(), today=dayKey(new Date()), cutoff=moveDay(today,-34);
+      const data=read(), today=dayKey(new Date()), cutoff=moveDay(today,-364);
       for (const date of Object.keys(data)) if(date<cutoff) delete data[date];
       const id=Object.prototype.hasOwnProperty.call(names,channel)?channel:"unknown";
       const row=data[today] ||= {};
@@ -80,7 +80,7 @@
   function summarize(start,end) {
     flush(); const totals={}, data=read();
     for(const [date,row] of Object.entries(data)) {
-      if(date<start||date>end||!row||typeof row!=="object") continue;
+      if(date<start||date>end||date<moveDay(dayKey(new Date()),-364)||!row||typeof row!=="object") continue;
       for(const [id,ms] of Object.entries(row)) {
         if(!Number.isFinite(ms)||ms<0) continue;
         const name=names[id]||names.unknown;
@@ -140,13 +140,13 @@
         </div>
         <div id="dadParentStats" hidden>
           <p id="dadReportingStatus" role="status"></p>
-          <div class="dadControls"><button type="button" id="dadToggle"></button><label for="dadPeriod">Period</label><select id="dadPeriod"><option value="1">Today</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option><option value="prev">Previous 7 days</option></select></div>
+          <div class="dadControls"><button type="button" id="dadToggle"></button><label for="dadPeriod">Period</label><select id="dadPeriod"><option value="1">Today</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="180">Last 180 days</option><option value="365">Last 12 months (365 days)</option><option value="prev">Previous 7 days</option></select></div>
           <div class="dadTotal" id="dadTotal"></div><div class="dadMuted" id="dadDates"></div>
           <p id="dadComparison"></p>
           <table><thead><tr><th>Channel</th><th>Watch time</th><th>Share</th></tr></thead><tbody id="dadRows"></tbody></table>
           <h3>Daily watch time · last 7 days</h3>
           <table><tbody id="dadDaily"></tbody></table>
-          <p>Approximate foreground playback time. Older videos without channel metadata appear as Other / unassigned. Totals stay in this browser on this device; no email or network reporting. Rolling 35-day retention.</p>
+          <p>Approximate foreground playback time. Older videos without channel metadata appear as Other / unassigned. Totals stay in this browser on this device; no email or network reporting. Rolling 365-day retention.</p>
           <button type="button" id="dadClear">Clear all recorded totals</button>
         </div>
       </div>`;
